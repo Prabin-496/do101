@@ -6,7 +6,7 @@
     "predev": "node scripts/copy-pdf-worker.mjs && node scripts/copy-kuromoji-dict.mjs && node scripts/build-phone-data.mjs",
     "dev": "next dev",
     "prebuild": "node scripts/copy-pdf-worker.mjs && node scripts/copy-kuromoji-dict.mjs && node scripts/build-phone-data.mjs",
-    "build": "next build",
+    "build": "next build --webpack",
     "i18n:harvest": "node scripts/i18n-harvest.mjs",
     "i18n:translate": "node scripts/i18n-translate.mjs",
     "start": "next start",
