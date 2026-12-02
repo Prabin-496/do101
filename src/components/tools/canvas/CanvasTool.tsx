@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Field";
 import { ErrorState, SuccessNote } from "@/components/ui/Feedback";
@@ -63,6 +64,67 @@ const TOOLBAR_SELECT: React.CSSProperties = {
   fontSize: "0.75rem",
 };
 
+/**
+ * The canvas board's frame. Normally it is a plain div in the page layout.
+ * In full screen it is moved to <body> (a portal), so no parent's transform,
+ * overflow or stacking context can stop it covering the whole screen. Where
+ * the browser supports the Fullscreen API it is used too (desktop, Android);
+ * iPhone Safari does not allow it, so the fixed overlay is what covers the
+ * screen there.
+ */
+function CanvasShell({
+  fullscreen,
+  onExit,
+  children,
+}: {
+  fullscreen: boolean;
+  onExit: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!fullscreen) return;
+    const element = ref.current;
+
+    // The page behind must not scroll while the board is full screen.
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    try {
+      void element?.requestFullscreen?.().catch(() => {});
+    } catch {
+      // Not allowed here: the fixed overlay alone still fills the screen.
+    }
+
+    // The browser's own Esc / swipe-down leaves native full screen by itself.
+    const onChange = () => {
+      if (!document.fullscreenElement) onExit();
+    };
+    document.addEventListener("fullscreenchange", onChange);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.body.style.overflow = previous;
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    };
+  }, [fullscreen, onExit]);
+
+  if (!fullscreen) {
+    return <div className="relative flex min-h-0 min-w-0 flex-col gap-2">{children}</div>;
+  }
+  return createPortal(
+    <div
+      ref={ref}
+      className="fixed inset-0 z-[100] flex min-h-0 min-w-0 flex-col gap-2 bg-[var(--bg)] p-2"
+      style={{ height: "100dvh", width: "100vw" }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 export function CanvasTool() {
   const history = useHistory<Doc>(React.useMemo(() => emptyDoc(), []));
   const doc = history.present;
@@ -83,6 +145,8 @@ export function CanvasTool() {
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [paletteDrag, setPaletteDrag] = React.useState<ShapeKind | null>(null);
   const [ghost, setGhost] = React.useState<Point | null>(null);
+  const [fullscreen, setFullscreen] = React.useState(false);
+  const exitFullscreen = React.useCallback(() => setFullscreen(false), []);
 
   const fileRef = React.useRef<HTMLInputElement>(null);
   const imageRef = React.useRef<HTMLInputElement>(null);
@@ -341,6 +405,8 @@ export function CanvasTool() {
         return;
       }
       if (event.key === "Escape") {
+        // Esc clears a selection first; with nothing selected it leaves full screen.
+        if (fullscreen && !selection.length) setFullscreen(false);
         setSelection([]);
         setEditing(null);
         setTool("select");
@@ -374,7 +440,7 @@ export function CanvasTool() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [history, board.elements, selection, copy, cut, duplicateSelection, deleteSelection, nudge]);
+  }, [history, board.elements, selection, fullscreen, copy, cut, duplicateSelection, deleteSelection, nudge]);
 
   /* ------------------------------ palette drag ------------------------------ */
 
@@ -604,6 +670,9 @@ export function CanvasTool() {
         <Button tone="panel" size="sm" onClick={fitToView}>
           Fit
         </Button>
+        <Button tone="panel" size="sm" onClick={() => setFullscreen(true)} aria-label="Full screen canvas">
+          ⛶ Full screen
+        </Button>
 
         <span className="mx-1 h-6 w-px bg-[var(--border)]" aria-hidden />
 
@@ -734,7 +803,23 @@ export function CanvasTool() {
       <div className="grid h-[min(76vh,800px)] min-h-[460px] grid-cols-1 gap-3 lg:grid-cols-[152px_minmax(0,1fr)_282px]">
         <div className="hidden min-h-0 lg:block">{palette(false)}</div>
 
-        <div className="relative flex min-h-0 min-w-0 flex-col gap-2">
+        <CanvasShell fullscreen={fullscreen} onExit={exitFullscreen}>
+          {fullscreen ? (
+            <div className="flex shrink-0 items-start gap-2">
+              <div className="do-scroll min-w-0 flex-1 overflow-x-auto">{palette(true)}</div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button tone="panel" size="sm" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo">
+                  ↶
+                </Button>
+                <Button tone="panel" size="sm" onClick={history.redo} disabled={!history.canRedo} aria-label="Redo">
+                  ↷
+                </Button>
+                <Button tone="grass" size="sm" onClick={() => setFullscreen(false)} aria-label="Exit full screen">
+                  ✕ Minimize
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <CanvasStage
             history={history}
             boardId={board.id}
@@ -819,7 +904,7 @@ export function CanvasTool() {
               </Button>
             </div>
           </div>
-        </div>
+        </CanvasShell>
 
         <div className="do-scroll min-h-0 overflow-y-auto lg:pr-1">
           <CanvasInspector
@@ -848,7 +933,7 @@ export function CanvasTool() {
       {/* The shape that follows the pointer while it is dragged off the palette. */}
       {paletteDrag && ghost ? (
         <div
-          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-1/2 opacity-80"
+          className="pointer-events-none fixed z-[110] -translate-x-1/2 -translate-y-1/2 opacity-80"
           style={{ left: ghost.x, top: ghost.y }}
         >
           <ShapeThumb kind={paletteDrag} className="h-12 w-20 drop-shadow" />
